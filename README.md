@@ -15,7 +15,7 @@ groonga/pgroonga のベースイメージでは postgres ユーザーの UID が
 ビルドされたイメージは [GitHub Container Registry](https://ghcr.io/soli0222/pgroonga-cnpg) で公開されています。
 
 <!-- release-image:start -->
-- `ghcr.io/soli0222/pgroonga-cnpg/4.1.0-alpine:18`
+- `ghcr.io/soli0222/pgroonga-cnpg/4.1.1-alpine:18`
 <!-- release-image:end -->
 
 ## 使用方法
