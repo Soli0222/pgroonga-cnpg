@@ -1,0 +1,5 @@
+pre-commit:
+  commands:
+    shellcheck:
+      glob: '{tests/*.sh,.github/e2e.env}'
+      run: shellcheck -x tests/cnpg-e2e.sh
