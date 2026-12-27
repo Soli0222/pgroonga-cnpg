@@ -24,6 +24,8 @@ jobs:
       publish: ${{ steps.release.outputs.publish }}
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - name: Test release metadata synchronization
         run: python3 -m unittest discover -s tests -p 'test_*.py'
       - name: Read Dockerfile version
@@ -52,7 +54,6 @@ jobs:
     timeout-minutes: 20
     permissions:
       contents: read
-      packages: write
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +64,8 @@ jobs:
             runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: docker/setup-buildx-action@v4.4.1
       - name: Prepare candidate image name
         env:
@@ -87,46 +90,47 @@ jobs:
         env:
           ARCH: ${{ matrix.arch }}
         run: |
+          set -euo pipefail
           source .github/e2e.env
-          curl -fsSL --retry 3 -o /tmp/kind "https://kind.sigs.k8s.io/dl/v${KIND_VERSION}/kind-linux-${ARCH}"
-          sudo install -m 755 /tmp/kind /usr/local/bin/kind
+          work=$(mktemp -d)
+          cd "$work"
+          binary="kind-linux-${ARCH}"
+          url="https://github.com/kubernetes-sigs/kind/releases/download/v${KIND_VERSION}"
+          curl -fsSL --retry 3 -o "$binary" "$url/$binary"
+          curl -fsSL --retry 3 -o "$binary.sha256sum" "$url/$binary.sha256sum"
+          sha256sum --check --strict "$binary.sha256sum"
+          sudo install -m 755 "$binary" /usr/local/bin/kind
       - name: Test with CloudNativePG
         env:
           VERSION: ${{ needs.prepare.outputs.version }}
           PG_MAJOR: ${{ needs.prepare.outputs.pg_major }}
         run: bash tests/cnpg-e2e.sh "$CANDIDATE_IMAGE" "$VERSION" "$PG_MAJOR"
-      - name: Log in to GHCR
-        if: needs.prepare.outputs.publish == 'true'
-        uses: docker/login-action@v4.8.0
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Push the tested image and record digest
-        if: needs.prepare.outputs.publish == 'true'
+      - name: Export the tested image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
+        shell: bash
         run: |
-          docker push "$CANDIDATE_IMAGE"
-          mkdir -p /tmp/digests
-          digest=$(docker inspect --format '{{index .RepoDigests 0}}' "$CANDIDATE_IMAGE")
-          touch "/tmp/digests/${digest##*@sha256:}"
-      - name: Upload digest
-        if: needs.prepare.outputs.publish == 'true'
+          docker save "$CANDIDATE_IMAGE" | gzip -1 > "$RUNNER_TEMP/image.tar.gz"
+      - name: Upload the tested image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
         uses: actions/upload-artifact@v7.0.2
         with:
-          name: digests-${{ matrix.arch }}
-          path: /tmp/digests/*
+          name: tested-image-${{ matrix.arch }}
+          path: ${{ runner.temp }}/image.tar.gz
           if-no-files-found: error
+          compression-level: 0
+          overwrite: true
           retention-days: 1
 
   release:
     name: Publish release
     needs: [prepare, e2e]
-    if: needs.prepare.outputs.publish == 'true'
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.prepare.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
       contents: write
       packages: write
+      pull-requests: write
     env:
       GH_TOKEN: ${{ github.token }}
       IMAGE: ${{ needs.prepare.outputs.image }}
@@ -148,9 +152,8 @@ jobs:
           fi
       - uses: actions/download-artifact@v8.0.2
         with:
-          path: /tmp/digests
-          pattern: digests-*
-          merge-multiple: true
+          path: ${{ runner.temp }}/tested-images
+          pattern: tested-image-*
       - uses: docker/setup-buildx-action@v4.4.1
       - uses: docker/login-action@v4.8.0
         with:
@@ -158,26 +161,59 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish multi-platform manifest
-        working-directory: /tmp/digests
         run: |
-          repository=${IMAGE%:*}
+          set -euo pipefail
           sources=()
-          for digest in *; do sources+=("${repository}@sha256:${digest}"); done
-          test "${#sources[@]}" -eq 2
+          for arch in amd64 arm64; do
+            candidate="${IMAGE}-${GITHUB_SHA}-${arch}"
+            docker load --input "$RUNNER_TEMP/tested-images/tested-image-${arch}/image.tar.gz"
+            test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$candidate")" = "linux/$arch"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$candidate")" = "$GITHUB_SHA"
+            docker push "$candidate"
+            digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$candidate")
+            [[ "$digest" == "${IMAGE%:*}@sha256:"* && "${digest##*@sha256:}" =~ ^[a-f0-9]{64}$ ]]
+            sources+=("$digest")
+          done
           docker buildx imagetools create -t "$IMAGE" "${sources[@]}"
           docker buildx imagetools inspect "$IMAGE"
       - name: Update version references and release history
+        id: docs
         run: |
+          set -euo pipefail
           python3 scripts/release.py sync
           python3 scripts/release.py notes > /tmp/release-notes.md
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add README.md cluster.yaml CHANGELOG.md
-          if ! git diff --cached --quiet; then
-            git commit -m "docs: update release references for $RELEASE_TAG"
-            git push origin HEAD:main
+          if git diff --cached --quiet; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+
+          branch="release-docs/${RELEASE_TAG}-${GITHUB_SHA}"
+          if git ls-remote --exit-code origin "refs/heads/$branch" >/dev/null; then
+            git fetch origin "refs/heads/$branch"
+            test "$(git rev-parse FETCH_HEAD^)" = "$GITHUB_SHA"
+            test "$(git rev-parse 'FETCH_HEAD^{tree}')" = "$(git write-tree)"
+          else
+            test "$?" -eq 2
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git commit -m "docs: update release references for $RELEASE_TAG"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+
+          pr=$(gh pr list --base main --head "$branch" --state open --json url --jq '.[0].url // empty')
+          if [[ -z "$pr" ]]; then
+            if ! pr=$(gh pr create --base main --head "$branch" \
+              --title "docs: update release references for $RELEASE_TAG" \
+              --body "Synchronizes README.md, cluster.yaml, and CHANGELOG.md with the published image. Merge after the required checks; the next main run completes the GitHub Release."); then
+              compare="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/compare/main...${branch}?expand=1"
+              echo "::warning::Could not open the docs PR automatically. Open the PR from $compare and run the required checks."
+              pr="$compare"
+            fi
+          fi
+          echo "::notice::GitHub Release deferred until the docs PR merges: $pr"
       - name: Create tag and GitHub Release
+        if: steps.docs.outputs.ready == 'true'
         run: |
           if ! git show-ref --verify --quiet "refs/tags/$RELEASE_TAG"; then
             git tag -a "$RELEASE_TAG" -m "$RELEASE_TAG"
