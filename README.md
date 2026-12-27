@@ -43,11 +43,14 @@ RenovateのPGroonga更新PRは、amd64・arm64のCNPG E2Eが成功すると自�
 mainでは、未公開のバージョンについて次を実行します。
 
 1. 各アーキテクチャでイメージをビルドし、kind上のCNPGで検証する。
-2. 検証したイメージをGHCRに公開し、マルチアーキテクチャのタグを作成する。
-3. READMEのイメージ名、`cluster.yaml`、`CHANGELOG.md`を更新する。
+2. E2Eで検証したイメージを別ジョブに渡し、GHCRにマルチアーキテクチャのタグを公開する。PRのE2Eには公開権限を渡さない。
+3. READMEのイメージ名、`cluster.yaml`、`CHANGELOG.md`に差分があれば、`main`へ直接pushせず同期PRを作って終了する。同期PRのマージ後、次の`main`の実行でリリースを完了する。
 4. `X.Y.Z-alpine-PG_MAJOR`タグとGitHub Releaseを作成する。
 
 既存Releaseがある場合はテストのみ実行し、イメージを上書きしません。
+同期PRを自動で開くには、リポジトリで`GITHUB_TOKEN`によるPR作成が許可されている必要があります。
+作成できなかった場合は、実行ログの比較リンクからメンテナーがPRを開いてください。
+`GITHUB_TOKEN`で作成したPRでは、メンテナーがActionsの実行を承認し、必須チェックの成功後にマージしてください。
 失敗したリリースはActionsの「Test and release」をmainに対して手動実行すると再試行できます。
 テスト中にmainが進んだ場合も、新しいmainに対して再実行します。
 バージョンを記載するファイルを増やす場合は、`scripts/release.py`の更新対象に追加してください。
