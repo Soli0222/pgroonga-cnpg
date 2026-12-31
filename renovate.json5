@@ -1,54 +1,33 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "extends": [
-    "github>Soli0222/repo-baseline"
-  ],
-  prConcurrentLimit: 20,
-  prHourlyLimit: 10,
-  "reviewers": [
-    "Soli0222"
-  ],
-  ignoreTests: false,
-  platformAutomerge: false,
-  customManagers: [
+  "extends": ["github>Soli0222/repo-baseline"],
+  "platformAutomerge": false,
+  "customManagers": [
     {
-      customType: 'regex',
-      managerFilePatterns: ['.github/e2e.env'],
-      matchStrings: [
-        '# renovate: datasource=github-releases depName=(?<depName>[^\\s]+)\\s+[A-Z_]+=(?<currentValue>\\d+\\.\\d+\\.\\d+)',
+      "customType": "regex",
+      "managerFilePatterns": [".github/e2e.env"],
+      "matchStrings": [
+        "# renovate: datasource=github-releases depName=(?<depName>[^\\s]+)\\s+[A-Z_]+=(?<currentValue>\\d+\\.\\d+\\.\\d+)"
       ],
-      datasourceTemplate: 'github-releases',
-      versioningTemplate: 'semver',
-      extractVersionTemplate: '^v(?<version>.*)$',
+      "datasourceTemplate": "github-releases",
+      "versioningTemplate": "semver",
+      "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
-      customType: 'regex',
-      managerFilePatterns: ['.github/e2e.env'],
-      matchStrings: [
-        '# renovate: datasource=docker depName=(?<depName>[^\\s]+)\\s+[A-Z_]+=[^\\s:]+:(?<currentValue>v\\d+\\.\\d+\\.\\d+)',
+      "customType": "regex",
+      "managerFilePatterns": [".github/e2e.env"],
+      "matchStrings": [
+        "# renovate: datasource=docker depName=(?<depName>[^\\s]+)\\s+[A-Z_]+=[^\\s:]+:(?<currentValue>v\\d+\\.\\d+\\.\\d+)"
       ],
-      datasourceTemplate: 'docker',
-      versioningTemplate: 'docker',
-    },
+      "datasourceTemplate": "docker",
+      "versioningTemplate": "docker"
+    }
   ],
-  packageRules: [
+  "packageRules": [
     {
-      matchManagers: ['custom.regex'],
-      matchFileNames: ['.github/e2e.env'],
-      groupName: 'CNPG E2E dependencies',
-    },
-    {
-      matchManagers: [
-        'github-actions',
-      ],
-      commitMessageTopic: 'GitHub Action {{depName}}',
-    },
-    {
-      matchManagers: [
-        'dockerfile',
-      ],
-      commitMessageTopic: 'Docker {{depName}}',
-      matchPackageNames: ['groonga/pgroonga'],
-    },
-  ],
+      "matchManagers": ["custom.regex"],
+      "matchFileNames": [".github/e2e.env"],
+      "groupName": "CNPG E2E dependencies"
+    }
+  ]
 }
